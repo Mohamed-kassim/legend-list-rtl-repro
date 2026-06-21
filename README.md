@@ -49,26 +49,25 @@ Blanks regardless of `rtl` prop (true/false), `recycleItems` (true/false), and e
 at `initialScrollIndex=0` (no scroll). So it's not the `rtl` prop and not the
 initial-scroll race — it's native RTL itself.
 
-## Suspected root cause
+## Investigation / root cause (still open)
+
+A `scrollToIndex` sweep shows `onViewableItemsChanged` correctly tracks every index
+(1, 151, 301, 451, 604) while the page paints **nothing** — items are mounted but
+positioned/painted offscreen.
 
 Commit [`d06138c`](https://github.com/LegendApp/legend-list/commit/d06138c)
-("change transform to position") switched horizontal item positioning in
-`PositionView.native.tsx`:
+(horizontal positioning `transform: translateX` → `left`) was an early suspect, but
+**reverting it back to `transform` did not fix the blank** (verified here). So item
+positioning is not the cause, and this does **not** appear to be the same issue as
+#458.
 
-```diff
-- horizontal ? { transform: [{ translateX: position }] } : { transform: [{ translateY: position }] }
-+ horizontal ? { left: position } : { top: position }
-```
+The remaining suspect is the native-RTL **scroll convention**: the library's RTL
+handling (`toNativeHorizontalOffset` / `toLogicalHorizontalOffset` +
+`horizontalRTLScrollType` detection) appears built for a native-LTR `ScrollView`
+*emulating* RTL via the `rtl` prop. In a genuinely native-RTL `ScrollView`
+(`I18nManager.isRTL`), the native scroll origin/direction differ from what the
+library assumes, so the visible window and the (correctly mounted) items desync →
+blank. No verified fix yet.
 
-`transform: translateX` is direction-agnostic; `left` is resolved against the
-container's coordinate system, which is **mirrored** when the native layout is RTL,
-so items land offscreen → blank.
-
-This is the **same commit** pinned by **#458** ("iOS regression: horizontal rails
-render from end side"). This report is likely the **same root cause on a different
-platform/symptom**: #458 is iOS / renders-from-end / says *"Android: appears OK"*;
-this is **Android / fully blank / native-RTL**. Filed separately and cross-linked
-rather than merged, since the platform and symptom differ.
-
-A real-world impact: in the Tarteel Quran app, switching the UI to Arabic (native
-RTL) makes the entire Mushaf reader (a horizontal `LegendList`) render blank.
+Real-world impact: in the Tarteel Quran app, switching the UI to Arabic (native RTL)
+makes the entire Mushaf reader (a horizontal `LegendList`) render blank at every page.
