@@ -1,20 +1,16 @@
-# Legend List — horizontal RTL `initialScrollIndex` lands on the mirror index
+# Legend List — horizontal list renders blank in a native-RTL app (Android)
 
-A horizontal **RTL** `LegendList` opened with an `initialScrollIndex` near the end
-**settles on the RTL *mirror* index** instead of the requested one.
+> Branch `case/native-rtl-blank`. (The default `main` branch reproduces a
+> *different* RTL bug — the `initialScrollIndex` mirror landing, see issue #476.)
 
-- Requested: `initialScrollIndex={594}` → item **595** (of 604)
-- Actual: the list briefly reports item 595, then settles on item **10** — the RTL
-  mirror, `TOTAL - 1 - 594 = index 9`.
+In an app whose **native layout direction is RTL** (`I18nManager.isRTL === true`,
+i.e. an Arabic/Urdu locale), a horizontal `LegendList` renders a **completely
+blank page** — no items paint — even though `onViewableItemsChanged` keeps firing
+with item indices. The items are positioned offscreen.
 
-| Reproduced (`@legendapp/list@3.0.6`) |
+| `@legendapp/list@3.0.6`, native RTL |
 | --- |
-| ![bug](bug.png) |
-
-```
-journey: 595 → 10
-BUG — settled on RTL mirror item 10
-```
+| ![blank](blank-rtl.png) |
 
 ## Environment
 
@@ -24,113 +20,55 @@ BUG — settled on RTL mirror item 10
 | react-native | `0.85.3` |
 | react | `19.2.3` |
 | expo | SDK 56 |
-| platform | Android (emulator, Pixel) |
+| platform | **Android** (emulator) |
 
 ## Steps to reproduce
 
 ```bash
 npm install
-npx expo run:android        # debug dev build
+npx expo run:android
 ```
 
-The app renders a horizontal, **`rtl`**, paged `LegendList` of 604 fixed-width pages
-(items `1..604`) and opens at `initialScrollIndex={594}` (item 595). An overlay shows
-the `onViewableItemsChanged` journey and the page it settles on.
+`App.tsx` calls `I18nManager.forceRTL(true)`. Because `forceRTL` needs a restart
+to apply, the **first** launch is still LTR — **relaunch once** and the overlay
+shows `nativeRTL=true` and the page is blank.
 
-**Observed:** it settles on item **10** (the RTL mirror). Deterministic — **5/5 cold
-starts**.
+**Observed:** blank page; `onViewableItemsChanged` still fires (items exist but are
+positioned offscreen). Deterministic — blank on every cold start.
 
-**Expected:** it settles on item **595** (the requested index).
+**Expected:** the list renders its items (as it does in native LTR).
 
-## Minimal config that triggers it
+## Isolation
 
-```tsx
-<LegendList
-  data={DATA}                     // 604 items
-  horizontal
-  rtl                             // ← required: bug is RTL-specific
-  pagingEnabled
-  bounces={false}
-  recycleItems                    // ← reliably makes the watchdog win the race
-  initialScrollIndex={594}        // ← large jump toward the end amplifies it
-  getFixedItemSize={() => WIDTH}
-  estimatedListSize={{ width: WIDTH, height: HEIGHT }}
-  renderItem={...}
-/>
-```
-
-## Isolation (each independently avoids the bug)
-
-| change | settles on |
+| change | result |
 | --- | --- |
-| *(as above)* | **10 — mirror** ✗ |
-| `rtl={false}` | 595 ✓ — confirms it is **RTL-specific** |
-| `recycleItems={false}` | 595 ✓ — confirms the **initial-scroll race** is the trigger |
-| small `initialScrollIndex` | 595 ✓ — small jumps settle before the watchdog fires |
+| *(as shipped — native RTL)* | **blank** |
+| `FORCE_NATIVE_RTL = false` (native LTR) | renders normally |
 
-`rtl={false}` and `recycleItems={false}` are in `App.tsx` as one-line toggles
-(`RTL`, `RECYCLE`).
+Blanks regardless of `rtl` prop (true/false), `recycleItems` (true/false), and even
+at `initialScrollIndex=0` (no scroll). So it's not the `rtl` prop and not the
+initial-scroll race — it's native RTL itself.
 
-## Root cause
+## Suspected root cause
 
-Legend List keeps **logical (LTR) scroll offsets** internally and converts them to the
-**native RTL coordinate** only at the native boundary (`toNativeHorizontalOffset`,
-`inverted` mode: `nativeX = maxOffset − logicalX`).
-
-The normal initial-scroll dispatch (`doScrollTo`) applies that conversion correctly.
-But the initial-scroll **watchdog / retry** path does not:
-
-```js
-// src/core/...  — scrollToFallbackOffset (3.0.6)
-function scrollToFallbackOffset(ctx, offset) {
-  ctx.state.refScroller.current?.scrollTo({
-    animated: false,
-    x: ctx.state.props.horizontal ? offset : 0,   // ← logical offset, UNCONVERTED
-    y: ctx.state.props.horizontal ? 0 : offset,
-  });
-}
-```
-
-When the watchdog wins the race against the bootstrap scroll's native `onScroll`
-round-trip (more likely on a large jump, a slow device, or with `recycleItems`), it
-dispatches the **unconverted logical offset** as a native `scrollTo`. In RTL that
-logical offset maps to the mirror position, so the list lands on the mirror index.
-
-A second, related spot: the `initialContentOffset` seed used for the very first native
-`contentOffset` is also taken unconverted for RTL.
-
-## Fix
-
-Convert the offset in the fallback path (and skip the unconverted RTL
-`initialContentOffset` seed), mirroring what `doScrollTo` already does:
+Commit [`d06138c`](https://github.com/LegendApp/legend-list/commit/d06138c)
+("change transform to position") switched horizontal item positioning in
+`PositionView.native.tsx`:
 
 ```diff
- function scrollToFallbackOffset(ctx, offset) {
--  ctx.state.refScroller.current?.scrollTo({
-+  const state = ctx.state;
-+  const isHorizontal = !!state.props.horizontal;
-+  const x = isHorizontal ? toNativeHorizontalOffset(state, offset, getContentSize(ctx)) : 0;
-+  state.refScroller.current?.scrollTo({
-     animated: false,
--    x: ctx.state.props.horizontal ? offset : 0,
--    y: ctx.state.props.horizontal ? 0 : offset,
-+    x,
-+    y: isHorizontal ? 0 : offset,
-   });
- }
+- horizontal ? { transform: [{ translateX: position }] } : { transform: [{ translateY: position }] }
++ horizontal ? { left: position } : { top: position }
 ```
 
-```diff
-   // initialContentOffset memo
--  return usesBootstrapInitialScroll && initialScrollSession?.kind === "bootstrap" && Platform.OS === "web" ? undefined : resolvedOffset;
-+  return (usesBootstrapInitialScroll && initialScrollSession?.kind === "bootstrap" && Platform.OS === "web") || isHorizontalRTLProps({ horizontal, rtl }) ? undefined : resolvedOffset;
-```
+`transform: translateX` is direction-agnostic; `left` is resolved against the
+container's coordinate system, which is **mirrored** when the native layout is RTL,
+so items land offscreen → blank.
 
-With this patch the same repro settles on the requested item **595** (verified — see
-below); `rtl={false}` and `recycleItems={false}` are unaffected.
+This is the **same commit** pinned by **#458** ("iOS regression: horizontal rails
+render from end side"). This report is likely the **same root cause on a different
+platform/symptom**: #458 is iOS / renders-from-end / says *"Android: appears OK"*;
+this is **Android / fully blank / native-RTL**. Filed separately and cross-linked
+rather than merged, since the platform and symptom differ.
 
-| Patched |
-| --- |
-| ![fixed](fixed.png) |
-
-The full patch is in [`legend-list-3.0.6-rtl-fix.patch`](legend-list-3.0.6-rtl-fix.patch).
+A real-world impact: in the Tarteel Quran app, switching the UI to Arabic (native
+RTL) makes the entire Mushaf reader (a horizontal `LegendList`) render blank.
