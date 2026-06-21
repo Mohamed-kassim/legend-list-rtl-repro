@@ -16,6 +16,13 @@ journey: 595 → 10
 BUG — settled on RTL mirror item 10
 ```
 
+## RTL cases in this repo
+
+| Branch | Bug | Issue |
+| --- | --- | --- |
+| `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) |
+| [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) |
+
 ## Environment
 
 | | |
