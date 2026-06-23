@@ -27,7 +27,7 @@ BUG — settled on RTL mirror item 10
 
 | | |
 | --- | --- |
-| `@legendapp/list` | `3.0.6` |
+| `@legendapp/list` | `3.1.2` (also repros on `3.0.6`) |
 | react-native | `0.85.3` |
 | react | `19.2.3` |
 | expo | SDK 56 |
@@ -108,36 +108,18 @@ A second, related spot: the `initialContentOffset` seed used for the very first 
 
 ## Fix
 
-Convert the offset in the fallback path (and skip the unconverted RTL
-`initialContentOffset` seed), mirroring what `doScrollTo` already does:
+Source fix submitted upstream as **[PR #478](https://github.com/LegendApp/legend-list/pull/478)**: convert the offset in the watchdog fallback (`scrollToFallbackOffset`), and skip the unconverted RTL `initialContentOffset` seed for **bootstrap** initial scrolls so the converting dispatch positions the list. (The `src/utils/rtl.ts`, `checkFinishedScroll.ts` and `PositionView.native.tsx` files are unchanged from 3.0.6 through 3.1.2, so the same fix applies to the latest version.)
 
-```diff
- function scrollToFallbackOffset(ctx, offset) {
--  ctx.state.refScroller.current?.scrollTo({
-+  const state = ctx.state;
-+  const isHorizontal = !!state.props.horizontal;
-+  const x = isHorizontal ? toNativeHorizontalOffset(state, offset, getContentSize(ctx)) : 0;
-+  state.refScroller.current?.scrollTo({
-     animated: false,
--    x: ctx.state.props.horizontal ? offset : 0,
--    y: ctx.state.props.horizontal ? 0 : offset,
-+    x,
-+    y: isHorizontal ? 0 : offset,
-   });
- }
+With the fix the same repro settles on the requested item **595** instead of the mirror; `rtl={false}` and `recycleItems={false}` are unaffected.
+
+| Before (bug) | After (fixed) |
+| --- | --- |
+| ![bug](bug.png) | ![fixed](fixed.png) |
+
+To try the fix locally without building from source, apply the compiled patch to your installed package (verified against `3.1.2`):
+
+```bash
+git apply legend-list-3.1.2-rtl-fix.patch   # patches node_modules/@legendapp/list/react-native.{js,mjs}
 ```
 
-```diff
-   // initialContentOffset memo
--  return usesBootstrapInitialScroll && initialScrollSession?.kind === "bootstrap" && Platform.OS === "web" ? undefined : resolvedOffset;
-+  return (usesBootstrapInitialScroll && initialScrollSession?.kind === "bootstrap" && Platform.OS === "web") || isHorizontalRTLProps({ horizontal, rtl }) ? undefined : resolvedOffset;
-```
-
-With this patch the same repro settles on the requested item **595** (verified — see
-below); `rtl={false}` and `recycleItems={false}` are unaffected.
-
-| Patched |
-| --- |
-| ![fixed](fixed.png) |
-
-The full patch is in [`legend-list-3.0.6-rtl-fix.patch`](legend-list-3.0.6-rtl-fix.patch).
+See [`legend-list-3.1.2-rtl-fix.patch`](legend-list-3.1.2-rtl-fix.patch).
