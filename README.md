@@ -22,6 +22,7 @@ BUG — settled on RTL mirror item 10
 | --- | --- | --- |
 | `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) |
 | [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) |
+| [`case/rtl-initial-index-0-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/rtl-initial-index-0-blank) | `initialScrollIndex={0}` renders **blank** on mount (RTL origin short-circuit; low-index counterpart of `main`) | [#476](https://github.com/LegendApp/legend-list/issues/476) · [#478](https://github.com/LegendApp/legend-list/pull/478) |
 
 ## Environment
 
