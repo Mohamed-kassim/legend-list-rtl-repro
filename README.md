@@ -1,33 +1,24 @@
-# Legend List — horizontal RTL `initialScrollIndex` lands on the mirror index
+# Legend List — horizontal RTL `initialScrollIndex={0}` renders blank
 
-A horizontal **RTL** `LegendList` opened with an `initialScrollIndex` near the end
-**settles on the RTL *mirror* index** instead of the requested one.
+A horizontal **RTL** `LegendList` opened with **`initialScrollIndex={0}`** (the
+first item) renders a **blank** page on cold mount. The first swipe then jumps to
+the mirror/end of the list.
 
-- Requested: `initialScrollIndex={594}` → item **595** (of 604)
-- Actual: the list briefly reports item 595, then settles on item **10** — the RTL
-  mirror, `TOTAL - 1 - 594 = index 9`.
+- Requested: `initialScrollIndex={0}` → item **1** (of 604)
+- Actual: **blank** screen. `onViewableItemsChanged` still reports item 1, so an
+  onViewable-only check reads "OK" — but nothing is painted. First swipe →
+  reconciles to the end (~item 604).
 
-| Reproduced (`@legendapp/list@3.0.6`) |
-| --- |
-| ![bug](bug.png) |
-
-```
-journey: 595 → 10
-BUG — settled on RTL mirror item 10
-```
-
-## RTL cases in this repo
-
-| Branch | Bug | Issue |
-| --- | --- | --- |
-| `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) |
-| [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) |
+> This is the **low-index counterpart** of the [`main`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/main)
+> near-the-end **mirror** case: same subsystem (horizontal-RTL initial scroll is
+> kept in logical, not native, coordinates); only **logical offset 0** hits an
+> extra origin short-circuit.
 
 ## Environment
 
 | | |
 | --- | --- |
-| `@legendapp/list` | `3.1.2` (also repros on `3.0.6`) |
+| `@legendapp/list` | `3.1.2` (bug function is unchanged 3.0.6 → 3.3.2) |
 | react-native | `0.85.3` |
 | react | `19.2.3` |
 | expo | SDK 56 |
@@ -40,14 +31,17 @@ npm install
 npx expo run:android        # debug dev build
 ```
 
-The app renders a horizontal, **`rtl`**, paged `LegendList` of 604 fixed-width pages
-(items `1..604`) and opens at `initialScrollIndex={594}` (item 595). An overlay shows
-the `onViewableItemsChanged` journey and the page it settles on.
+The app renders a horizontal, **`rtl`**, paged `LegendList` of 604 fixed-width
+pages (items `1..604`) at `initialScrollIndex={0}`, on a grey background.
 
-**Observed:** it settles on item **10** (the RTL mirror). Deterministic — **5/5 cold
-starts**.
+**Observed:** the screen is **blank** (only the overlay on grey) — no colored
+page. The overlay's `onViewable` journey/settled still shows item **1**.
 
-**Expected:** it settles on item **595** (the requested index).
+**Expected:** item **1** fills the screen.
+
+Native container direction is left LTR (default) so this isolates the origin
+short-circuit — it is **not** the native-RTL double-flip of
+[`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank).
 
 ## Minimal config that triggers it
 
@@ -57,69 +51,64 @@ starts**.
   horizontal
   rtl                             // ← required: bug is RTL-specific
   pagingEnabled
-  bounces={false}
-  recycleItems                    // ← reliably makes the watchdog win the race
-  initialScrollIndex={594}        // ← large jump toward the end amplifies it
+  recycleItems
+  initialScrollIndex={0}          // ← only logical offset 0 hits the short-circuit
   getFixedItemSize={() => WIDTH}
   estimatedListSize={{ width: WIDTH, height: HEIGHT }}
   renderItem={...}
 />
 ```
 
-## Isolation (each independently avoids the bug)
+## Isolation (each independently avoids the blank)
 
-| change | settles on |
+| change | result |
 | --- | --- |
-| *(as above)* | **10 — mirror** ✗ |
-| `rtl={false}` | 595 ✓ — confirms it is **RTL-specific** |
-| `recycleItems={false}` | 595 ✓ — confirms the **initial-scroll race** is the trigger |
-| small `initialScrollIndex` | 595 ✓ — small jumps settle before the watchdog fires |
+| *(as above)* | **blank** ✗ |
+| `rtl={false}` | renders item 1 ✓ — confirms it is **RTL-specific** |
+| `initialScrollIndex={1}` (or any `> 0`) | renders ✓ — only logical **0** hits the origin short-circuit |
 
-`rtl={false}` and `recycleItems={false}` are in `App.tsx` as one-line toggles
-(`RTL`, `RECYCLE`).
+`RTL` and `INITIAL` are one-line toggles at the top of `App.tsx`.
 
 ## Root cause
 
-Legend List keeps **logical (LTR) scroll offsets** internally and converts them to the
-**native RTL coordinate** only at the native boundary (`toNativeHorizontalOffset`,
+Legend List keeps **logical (LTR) scroll offsets** and converts to the **native
+RTL coordinate** only at the native boundary (`toNativeHorizontalOffset`,
 `inverted` mode: `nativeX = maxOffset − logicalX`).
 
-The normal initial-scroll dispatch (`doScrollTo`) applies that conversion correctly.
-But the initial-scroll **watchdog / retry** path does not:
+`startBootstrapInitialScrollOnMount` takes a shortcut when the logical target
+offset is `0`:
 
-```js
-// src/core/...  — scrollToFallbackOffset (3.0.6)
-function scrollToFallbackOffset(ctx, offset) {
-  ctx.state.refScroller.current?.scrollTo({
-    animated: false,
-    x: ctx.state.props.horizontal ? offset : 0,   // ← logical offset, UNCONVERTED
-    y: ctx.state.props.horizontal ? 0 : offset,
-  });
+```ts
+// src/core/bootstrapInitialScroll.ts
+const shouldFinishAtOrigin =
+  offset === 0 && !initialScrollAtEnd &&
+  (/* … target.index === 0 … */);
+if (shouldFinishAtOrigin) {
+  clearBootstrapInitialScrollSession(state);
+  finishInitialScroll(ctx, { resolvedOffset: offset }); // ← no native scrollTo dispatched
 }
 ```
 
-When the watchdog wins the race against the bootstrap scroll's native `onScroll`
-round-trip (more likely on a large jump, a slow device, or with `recycleItems`), it
-dispatches the **unconverted logical offset** as a native `scrollTo`. In RTL that
-logical offset maps to the mirror position, so the list lands on the mirror index.
-
-A second, related spot: the `initialContentOffset` seed used for the very first native
-`contentOffset` is also taken unconverted for RTL.
+For horizontal RTL, logical `0` is **not** the native origin — the native
+ScrollView rests at the opposite (`maxOffset`) edge. Finishing "at origin"
+without dispatching leaves the viewport at native `0` (the end side), where
+item 1's cells are rendered off-screen → **blank**. `finishInitialScroll` also
+sets `didFinishInitialScroll`, disabling later correction.
 
 ## Fix
 
-Source fix submitted upstream as **[PR #478](https://github.com/LegendApp/legend-list/pull/478)**: convert the offset in the watchdog fallback (`scrollToFallbackOffset`), and skip the unconverted RTL `initialContentOffset` seed for **bootstrap** initial scrolls so the converting dispatch positions the list. (The `src/utils/rtl.ts`, `checkFinishedScroll.ts` and `PositionView.native.tsx` files are unchanged from 3.0.6 through 3.1.2, so the same fix applies to the latest version.)
+Source fix submitted upstream in **[PR #478](https://github.com/LegendApp/legend-list/pull/478)**
+(alongside the near-the-end mirror fix): skip `shouldFinishAtOrigin` for
+horizontal RTL so index-0 flows through the normal bootstrap dispatch (which
+converts to native coordinates). Depends on the same PR's `scrollToFallbackOffset`
+conversion so the dispatch/retry lands correctly.
 
-With the fix the same repro settles on the requested item **595** instead of the mirror; `rtl={false}` and `recycleItems={false}` are unaffected.
-
-| Before (bug) | After (fixed) |
-| --- | --- |
-| ![bug](bug.png) | ![fixed](fixed.png) |
-
-To try the fix locally without building from source, apply the compiled patch to your installed package (verified against `3.1.2`):
-
-```bash
-git apply legend-list-3.1.2-rtl-fix.patch   # patches node_modules/@legendapp/list/react-native.{js,mjs}
+```ts
+const shouldFinishAtOrigin =
+  offset === 0 && !initialScrollAtEnd &&
+  !isHorizontalRTL(state) &&     // ← added
+  (/* … */);
 ```
 
-See [`legend-list-3.1.2-rtl-fix.patch`](legend-list-3.1.2-rtl-fix.patch).
+With the fix, `initialScrollIndex={0}` renders item **1** on cold mount;
+`rtl={false}` and non-zero indices are unaffected.
