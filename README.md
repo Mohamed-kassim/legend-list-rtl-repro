@@ -1,146 +1,33 @@
-# Legend List — horizontal `initialScrollIndex` on mount (v4: blank page; 3.x: RTL mirror index)
+# Legend List v4 — an RTL list goes blank when items are added at the end
 
-## Status on v4 (`@legendapp/list@4.0.0-next.10`)
+Branch `case/v4-data-change-rtl`, `@legendapp/list@4.0.0-next.10`, Android (Galaxy A16, Android 17), RN 0.85.3, Expo SDK 56.
 
-Retested on 25 Dec 2026, on a Galaxy A16 (Android 17), with this exact app. The mirror is gone, but the initial scroll still doesn't reach the native scroll view:
+A horizontal, paged, `rtl` list of 604 full-width items, opened on item 312. The buttons grow the data to 610 items (appended at the end), which in our app happens when the reader switches between two print layouts of the Quran (604 and 610 pages).
 
-- `onViewableItemsChanged` reports the requested item **595**, but **nothing paints**. The page stays blank for 20 s and more.
-- The first swipe jumps to item **604**, so the native offset never moved to 595.
-- It's blank with `rtl={false}` too, and with `recycleItems={false}`. **On v4 this isn't RTL-specific.**
-- `initialScrollIndex={0}` (branch `case/rtl-initial-index-0-blank`) is blank too.
-- The native-RTL blank (branch `case/native-rtl-blank`, #477) is **fixed** on v4.
+- **604 → 610, same item**: grow the data, stay on item 312.
+- **604 → 610 + move**: grow the data and `scrollToIndex` item 306 in the same update. In our app the same verse sits on another page number in the new layout.
 
-| v4, `rtl` | v4, `rtl={false}` | v4, after one swipe |
-| --- | --- | --- |
-| <img src="v4-rtl-blank.png" width="220"> | <img src="v4-ltr-blank.png" width="220"> | <img src="v4-swipe-604.png" width="220"> |
-
-The rest of this README describes the original 3.x bug.
-
-## Original report (3.0.6 to 3.1.2)
-
-A horizontal **RTL** `LegendList` opened with an `initialScrollIndex` near the end
-**settles on the RTL *mirror* index** instead of the requested one.
-
-- Requested: `initialScrollIndex={594}` → item **595** (of 604)
-- Actual: the list briefly reports item 595, then settles on item **10** — the RTL
-  mirror, `TOTAL - 1 - 594 = index 9`.
-
-| Reproduced (`@legendapp/list@3.0.6`) |
-| --- |
-| ![bug](bug.png) |
-
-```
-journey: 595 → 10
-BUG — settled on RTL mirror item 10
-```
-
-## RTL cases in this repo
-
-| Branch | Bug | Issue | On 4.0.0-next.10 |
+| Start: item 312 | Grow, same item: blank | Grow + move: blank | Same steps with `rtl={false}` |
 | --- | --- | --- | --- |
-| `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) | Still broken: blank page, first swipe jumps to 604, also with `rtl={false}` |
-| [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) | Fixed |
-| [`case/rtl-initial-index-0-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/rtl-initial-index-0-blank) | `initialScrollIndex={0}` renders **blank** on mount (RTL origin short-circuit; low-index counterpart of `main`) | [#476](https://github.com/LegendApp/legend-list/issues/476) · [#478](https://github.com/LegendApp/legend-list/pull/478) | Still blank |
+| <img src="v4-data-start.png" width="200"> | <img src="v4-data-grow-blank.png" width="200"> | <img src="v4-data-grow-move-blank.png" width="200"> | <img src="v4-data-grow-ltr-ok.png" width="200"> |
 
-## Environment
+## What happens (RTL only)
 
-| | |
-| --- | --- |
-| `@legendapp/list` | `4.0.0-next.10` (this branch). The original report used `3.1.2` and `3.0.6` |
-| react-native | `0.85.3` |
-| react | `19.2.3` |
-| expo | SDK 56 |
-| platform | Android (emulator, Pixel) |
+- **Grow, same item:** the page goes blank, and `onViewableItemsChanged` reports **306**, 6 items off: the number of items added. One swipe recovers (to 313).
+- **Grow + move:** the page goes blank, and viewability reports 306, then **300**: the target shifted by the same 6.
+- **With `rtl={false}`** the list stays on item 312.
 
-## Steps to reproduce
+In RTL, items added at the end go on the left, so the content grows on the side the native offset is measured from. The list keeps its logical position, but the native offset isn't moved by the added width, so the viewport ends up where the rendered items aren't.
+
+**Expected:** appending items to an RTL list keeps the visible item in place, as it does in LTR, and a `scrollToIndex` in the same update lands on its target.
+
+## Steps
 
 ```bash
 npm install
-npx expo run:android        # debug dev build
+npx expo run:android
 ```
 
-This branch now installs `4.0.0-next.10`. To see the original 3.x mirror, run `npm install @legendapp/list@3.1.2` first.
+Press a grow button, read the overlay, then swipe once. **Reset** goes back to 604 items on item 312.
 
-The app renders a horizontal, **`rtl`**, paged `LegendList` of 604 fixed-width pages
-(items `1..604`) and opens at `initialScrollIndex={594}` (item 595). An overlay shows
-the `onViewableItemsChanged` journey and the page it settles on.
-
-**Observed:** it settles on item **10** (the RTL mirror). Deterministic — **5/5 cold
-starts**.
-
-**Expected:** it settles on item **595** (the requested index).
-
-## Minimal config that triggers it
-
-```tsx
-<LegendList
-  data={DATA}                     // 604 items
-  horizontal
-  rtl                             // ← required: bug is RTL-specific
-  pagingEnabled
-  bounces={false}
-  recycleItems                    // ← reliably makes the watchdog win the race
-  initialScrollIndex={594}        // ← large jump toward the end amplifies it
-  getFixedItemSize={() => WIDTH}
-  estimatedListSize={{ width: WIDTH, height: HEIGHT }}
-  renderItem={...}
-/>
-```
-
-## Isolation (each independently avoids the bug)
-
-| change | settles on |
-| --- | --- |
-| *(as above)* | **10 — mirror** ✗ |
-| `rtl={false}` | 595 ✓ — confirms it is **RTL-specific** |
-| `recycleItems={false}` | 595 ✓ — confirms the **initial-scroll race** is the trigger |
-| small `initialScrollIndex` | 595 ✓ — small jumps settle before the watchdog fires |
-
-`rtl={false}` and `recycleItems={false}` are in `App.tsx` as one-line toggles
-(`RTL`, `RECYCLE`).
-
-## Root cause
-
-Legend List keeps **logical (LTR) scroll offsets** internally and converts them to the
-**native RTL coordinate** only at the native boundary (`toNativeHorizontalOffset`,
-`inverted` mode: `nativeX = maxOffset − logicalX`).
-
-The normal initial-scroll dispatch (`doScrollTo`) applies that conversion correctly.
-But the initial-scroll **watchdog / retry** path does not:
-
-```js
-// src/core/...  — scrollToFallbackOffset (3.0.6)
-function scrollToFallbackOffset(ctx, offset) {
-  ctx.state.refScroller.current?.scrollTo({
-    animated: false,
-    x: ctx.state.props.horizontal ? offset : 0,   // ← logical offset, UNCONVERTED
-    y: ctx.state.props.horizontal ? 0 : offset,
-  });
-}
-```
-
-When the watchdog wins the race against the bootstrap scroll's native `onScroll`
-round-trip (more likely on a large jump, a slow device, or with `recycleItems`), it
-dispatches the **unconverted logical offset** as a native `scrollTo`. In RTL that
-logical offset maps to the mirror position, so the list lands on the mirror index.
-
-A second, related spot: the `initialContentOffset` seed used for the very first native
-`contentOffset` is also taken unconverted for RTL.
-
-## Fix
-
-Source fix submitted upstream as **[PR #478](https://github.com/LegendApp/legend-list/pull/478)**: convert the offset in the watchdog fallback (`scrollToFallbackOffset`), and skip the unconverted RTL `initialContentOffset` seed for **bootstrap** initial scrolls so the converting dispatch positions the list. (The `src/utils/rtl.ts`, `checkFinishedScroll.ts` and `PositionView.native.tsx` files are unchanged from 3.0.6 through 3.1.2, so the same fix applies to the latest version.)
-
-With the fix the same repro settles on the requested item **595** instead of the mirror; `rtl={false}` and `recycleItems={false}` are unaffected.
-
-| Before (bug) | After (fixed) |
-| --- | --- |
-| ![bug](bug.png) | ![fixed](fixed.png) |
-
-To try the fix locally without building from source, apply the compiled patch to your installed package (verified against `3.1.2`):
-
-```bash
-git apply legend-list-3.1.2-rtl-fix.patch   # patches node_modules/@legendapp/list/react-native.{js,mjs}
-```
-
-See [`legend-list-3.1.2-rtl-fix.patch`](legend-list-3.1.2-rtl-fix.patch).
+Note: the first page is blank on mount on v4 unless the app scrolls once more one frame after `onLoad` (#476). This app does that, so only the data change is tested.
