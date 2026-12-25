@@ -1,5 +1,15 @@
 # Legend List — horizontal list renders blank in a native-RTL app (Android)
 
+## Status on v4 (`@legendapp/list@4.0.0-next.10`): fixed
+
+Retested on 25 Dec 2026, on a Galaxy A16 (Android 17), with this app and `I18nManager.forceRTL(true)`. Item 1 renders, and paging goes 1 → 2 → 3 → 2. v4 rewrote horizontal RTL, so the `direction: "ltr"` fix (#483) is no longer needed. [#477](https://github.com/LegendApp/legend-list/issues/477) is closed.
+
+| v4, native RTL, cold start | v4, after two swipes |
+| --- | --- |
+| <img src="v4-native-rtl-fixed.png" width="220"> | <img src="v4-native-rtl-page3.png" width="220"> |
+
+This branch now installs `4.0.0-next.10`. To see the original blank, run `npm install @legendapp/list@3.1.2` first.
+
 > Branch `case/native-rtl-blank`. (The default `main` branch reproduces a
 > *different* RTL bug — the `initialScrollIndex` mirror landing, see issue #476.)
 
