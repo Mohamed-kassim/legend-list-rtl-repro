@@ -1,114 +1,112 @@
-import { LegendList } from '@legendapp/list/react-native';
-import { useRef, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
 
 /**
- * Status on @legendapp/list 4.0.0-next.10 (Android, Galaxy A16): the mirror is
- * gone, but the list now opens BLANK. onViewableItemsChanged reports item 595,
- * nothing paints, and the first swipe jumps to item 604. It is blank with
- * RTL = false and with RECYCLE = false too, so on v4 it is not RTL-specific.
+ * Repro (@legendapp/list 4.0.0-next.10): a paged horizontal list with fixed,
+ * full-width items does not keep its page when the list width changes.
  *
- * Original report (3.0.6 to 3.1.2): a horizontal RTL LegendList with
- * `initialScrollIndex` near the end settles on the RTL *mirror* index instead
- * of the requested one.
+ * Width changes happen on foldables (fold / unfold), in split view and on
+ * rotation. Here a button resizes the list's container between 100% and 60%
+ * of the screen, which gives the same width change on any phone.
  *
- * Requested item 595 (initialScrollIndex 594) → the list briefly reports 595,
- * then settles on item 10 = the RTL mirror (TOTAL - 1 - 594 = index 9).
- *
- * Toggle these to confirm the cause (all three independently fix it):
- *   RTL          = false  → settles on 595  (bug is RTL-specific)
- *   RECYCLE      = false  → settles on 595  (recycle makes the watchdog win the race)
- *   INITIAL near 0        → no visible bug  (small jumps settle before the watchdog)
- *
- * Root cause: Legend List keeps logical (LTR) scroll offsets and converts to the
- * native RTL coordinate at the native boundary. The initial-scroll watchdog/retry
- * path (`scrollToFallbackOffset`) dispatches the *unconverted* logical offset, so
- * when it wins the race against the bootstrap scroll's native onScroll round-trip
- * the list lands on the mirror. See README.md.
+ * Expected after a resize: the same item (300) fills the viewport, aligned.
+ * The overlay shows the reported item and how far the page is from the
+ * viewport edge ("misaligned by N px").
  */
 const RTL = true;
-const RECYCLE = true;
-const INITIAL = 594; // initialScrollIndex → requested item 595
-
-const { width: W, height: H } = Dimensions.get('window');
+const INITIAL = 299; // item 300
 const TOTAL = 604;
-const MIRROR = TOTAL - 1 - INITIAL; // index 9 → item 10
-const DATA = Array.from({ length: TOTAL }, (_, i) => i + 1); // items 1..604
+const DATA = Array.from({ length: TOTAL }, (_, i) => i + 1);
+const SCREEN = Dimensions.get('window').width;
 const hue = (item: number) => `hsl(${(item * 53) % 360}, 70%, 35%)`;
-
-// Stable identity: v4 warns when keyExtractor changes without a data change.
 const keyOf = (item: number) => String(item);
 
 export default function App() {
+  const listRef = useRef<LegendListRef>(null);
+  const [narrow, setNarrow] = useState(false);
+  const width = Math.round(narrow ? SCREEN * 0.6 : SCREEN);
   const [journey, setJourney] = useState<number[]>([]);
-  const [settled, setSettled] = useState<number | null>(null);
-  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [status, setStatus] = useState('');
 
-  const onItem = (item: number) => {
-    setJourney(prev =>
-      (prev[prev.length - 1] === item ? prev : [...prev, item]).slice(-8),
-    );
-    // "Settled" = the item that stayed put for 400ms.
-    if (settleTimer.current) clearTimeout(settleTimer.current);
-    settleTimer.current = setTimeout(() => setSettled(item), 400);
+  const getFixedItemSize = useCallback(() => width, [width]);
+
+  // After each width change, report where the list really is.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const s = listRef.current?.getState();
+      if (!s) return;
+      const page = s.scroll / width;
+      const off = Math.round((page - Math.round(page)) * width);
+      setStatus(
+        `width ${width} · scroll ${Math.round(s.scroll)} → item ${Math.round(page) + 1}` +
+          (off ? ` · misaligned by ${off} px` : ' · aligned'),
+      );
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [width]);
+
+  const rapid = () => {
+    for (let i = 0; i < 8; i++) setTimeout(() => setNarrow(n => !n), i * 350);
   };
 
   return (
-    <View style={styles.fill}>
-      <LegendList
-        style={styles.fill}
-        data={DATA}
-        horizontal
-        rtl={RTL}
-        pagingEnabled
-        bounces={false}
-        recycleItems={RECYCLE}
-        initialScrollIndex={INITIAL}
-        drawDistance={W}
-        getFixedItemSize={() => W}
-        estimatedListSize={{ width: W, height: H }}
-        keyExtractor={keyOf}
-        onViewableItemsChanged={({ viewableItems }) => {
-          const item = viewableItems[0]?.item;
-          if (item != null) onItem(item);
-        }}
-        renderItem={({ item }) => (
-          <View style={[styles.page, { backgroundColor: hue(item) }]}>
-            <Text style={styles.big}>{item}</Text>
-          </View>
-        )}
-      />
-      <View style={styles.overlay} pointerEvents="none">
-        <Text style={styles.line}>{`rtl=${String(RTL)}  recycleItems=${String(RECYCLE)}  initialScrollIndex=${INITIAL}`}</Text>
-        <Text style={styles.line}>{`requested item ${INITIAL + 1} · RTL mirror item ${MIRROR + 1}`}</Text>
-        <Text style={styles.line}>{`journey: ${journey.join(' → ') || '…'}`}</Text>
-        <Text style={[styles.line, styles.verdict]}>
-          {settled == null
-            ? '(waiting to settle…)'
-            : settled === INITIAL + 1
-            ? `OK — settled on requested item ${settled}`
-            : settled === MIRROR + 1
-            ? `BUG — settled on RTL mirror item ${settled}`
-            : `settled on item ${settled}`}
-        </Text>
+    <View style={styles.screen}>
+      <View style={[styles.frame, { width }]}>
+        <LegendList
+          ref={listRef}
+          style={styles.fill}
+          data={DATA}
+          horizontal
+          rtl={RTL}
+          pagingEnabled
+          bounces={false}
+          initialScrollIndex={INITIAL}
+          // Works around #476 on v4: the first page is blank until we scroll
+          // once more. Kept here so only the width change is tested.
+          onLoad={() => requestAnimationFrame(() => listRef.current?.scrollToIndex({ animated: false, index: INITIAL }))}
+          drawDistance={width}
+          getFixedItemSize={getFixedItemSize}
+          keyExtractor={keyOf}
+          onViewableItemsChanged={({ viewableItems }) => {
+            const item = viewableItems[0]?.item;
+            if (item != null)
+              setJourney(p => (p[p.length - 1] === item ? p : [...p, item]).slice(-8));
+          }}
+          renderItem={({ item }) => (
+            <View style={[styles.page, { width, backgroundColor: hue(item) }]}>
+              <Text style={styles.big}>{item}</Text>
+            </View>
+          )}
+        />
+      </View>
+      <View style={styles.overlay} pointerEvents="box-none">
+        <Text style={styles.line}>{`rtl=${String(RTL)} · start item ${INITIAL + 1}`}</Text>
+        <Text style={styles.line}>{`viewable: ${journey.join(' → ') || '…'}`}</Text>
+        <Text style={[styles.line, styles.bold]}>{status || '(resize to test)'}</Text>
+        <View style={styles.row}>
+          <Pressable testID="resize" style={styles.btn} onPress={() => setNarrow(n => !n)}>
+            <Text style={styles.btnText}>Resize</Text>
+          </Pressable>
+          <Pressable testID="rapid" style={styles.btn} onPress={rapid}>
+            <Text style={styles.btnText}>Rapid ×8</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#111' },
+  frame: { flex: 1 },
   fill: { flex: 1 },
-  page: { width: W, height: H, alignItems: 'center', justifyContent: 'center' },
-  big: { color: '#fff', fontSize: 160, fontWeight: '900' },
-  overlay: {
-    position: 'absolute',
-    bottom: 40,
-    left: 16,
-    right: 16,
-    backgroundColor: 'rgba(0,0,0,0.78)',
-    padding: 12,
-    borderRadius: 8,
-  },
-  line: { color: '#e2e8f0', fontSize: 15, marginVertical: 1, textAlign: 'left' },
-  verdict: { fontWeight: '800', marginTop: 6, fontSize: 18 },
+  page: { height: '100%', alignItems: 'center', justifyContent: 'center' },
+  big: { color: '#fff', fontSize: 140, fontWeight: '900' },
+  overlay: { position: 'absolute', bottom: 40, left: 12, right: 12, backgroundColor: 'rgba(0,0,0,0.8)', padding: 12, borderRadius: 8 },
+  line: { color: '#e2e8f0', fontSize: 15, marginVertical: 1 },
+  bold: { fontWeight: '800', fontSize: 16, marginTop: 4 },
+  row: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  btn: { flex: 1, backgroundColor: '#2563eb', paddingVertical: 12, borderRadius: 6, alignItems: 'center' },
+  btnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 });
