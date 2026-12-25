@@ -1,6 +1,6 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 /**
  * Repro (@legendapp/list 4.0.0-next.10): a paged horizontal list with fixed,
@@ -18,14 +18,14 @@ const RTL = true;
 const INITIAL = 299; // item 300
 const TOTAL = 604;
 const DATA = Array.from({ length: TOTAL }, (_, i) => i + 1);
-const SCREEN = Dimensions.get('window').width;
 const hue = (item: number) => `hsl(${(item * 53) % 360}, 70%, 35%)`;
 const keyOf = (item: number) => String(item);
 
 export default function App() {
   const listRef = useRef<LegendListRef>(null);
   const [narrow, setNarrow] = useState(false);
-  const width = Math.round(narrow ? SCREEN * 0.6 : SCREEN);
+  const { width: screen } = useWindowDimensions();
+  const width = Math.round(narrow ? screen * 0.6 : screen);
   const [journey, setJourney] = useState<number[]>([]);
   const [status, setStatus] = useState('');
 
