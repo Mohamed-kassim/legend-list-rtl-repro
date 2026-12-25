@@ -1,4 +1,22 @@
-# Legend List — horizontal RTL `initialScrollIndex` lands on the mirror index
+# Legend List — horizontal `initialScrollIndex` on mount (v4: blank page; 3.x: RTL mirror index)
+
+## Status on v4 (`@legendapp/list@4.0.0-next.10`)
+
+Retested on 25 Dec 2026, on a Galaxy A16 (Android 17), with this exact app. The mirror is gone, but the initial scroll still doesn't reach the native scroll view:
+
+- `onViewableItemsChanged` reports the requested item **595**, but **nothing paints**. The page stays blank for 20 s and more.
+- The first swipe jumps to item **604**, so the native offset never moved to 595.
+- It's blank with `rtl={false}` too, and with `recycleItems={false}`. **On v4 this isn't RTL-specific.**
+- `initialScrollIndex={0}` (branch `case/rtl-initial-index-0-blank`) is blank too.
+- The native-RTL blank (branch `case/native-rtl-blank`, #477) is **fixed** on v4.
+
+| v4, `rtl` | v4, `rtl={false}` | v4, after one swipe |
+| --- | --- | --- |
+| <img src="v4-rtl-blank.png" width="220"> | <img src="v4-ltr-blank.png" width="220"> | <img src="v4-swipe-604.png" width="220"> |
+
+The rest of this README describes the original 3.x bug.
+
+## Original report (3.0.6 to 3.1.2)
 
 A horizontal **RTL** `LegendList` opened with an `initialScrollIndex` near the end
 **settles on the RTL *mirror* index** instead of the requested one.
@@ -18,17 +36,17 @@ BUG — settled on RTL mirror item 10
 
 ## RTL cases in this repo
 
-| Branch | Bug | Issue |
-| --- | --- | --- |
-| `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) |
-| [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) |
-| [`case/rtl-initial-index-0-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/rtl-initial-index-0-blank) | `initialScrollIndex={0}` renders **blank** on mount (RTL origin short-circuit; low-index counterpart of `main`) | [#476](https://github.com/LegendApp/legend-list/issues/476) · [#478](https://github.com/LegendApp/legend-list/pull/478) |
+| Branch | Bug | Issue | On 4.0.0-next.10 |
+| --- | --- | --- | --- |
+| `main` (this) | `initialScrollIndex` near end settles on the RTL **mirror** index (native LTR + `rtl` prop) | [#476](https://github.com/LegendApp/legend-list/issues/476) | Still broken: blank page, first swipe jumps to 604, also with `rtl={false}` |
+| [`case/native-rtl-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/native-rtl-blank) | horizontal list renders **blank** in a native-RTL app (`I18nManager.isRTL`) | [#477](https://github.com/LegendApp/legend-list/issues/477) | Fixed |
+| [`case/rtl-initial-index-0-blank`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/case/rtl-initial-index-0-blank) | `initialScrollIndex={0}` renders **blank** on mount (RTL origin short-circuit; low-index counterpart of `main`) | [#476](https://github.com/LegendApp/legend-list/issues/476) · [#478](https://github.com/LegendApp/legend-list/pull/478) | Still blank |
 
 ## Environment
 
 | | |
 | --- | --- |
-| `@legendapp/list` | `3.1.2` (also repros on `3.0.6`) |
+| `@legendapp/list` | `4.0.0-next.10` (this branch). The original report used `3.1.2` and `3.0.6` |
 | react-native | `0.85.3` |
 | react | `19.2.3` |
 | expo | SDK 56 |
@@ -40,6 +58,8 @@ BUG — settled on RTL mirror item 10
 npm install
 npx expo run:android        # debug dev build
 ```
+
+This branch now installs `4.0.0-next.10`. To see the original 3.x mirror, run `npm install @legendapp/list@3.1.2` first.
 
 The app renders a horizontal, **`rtl`**, paged `LegendList` of 604 fixed-width pages
 (items `1..604`) and opens at `initialScrollIndex={594}` (item 595). An overlay shows

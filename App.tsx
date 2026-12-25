@@ -3,8 +3,14 @@ import { useRef, useState } from 'react';
 import { Dimensions, StyleSheet, Text, View } from 'react-native';
 
 /**
- * Repro: a horizontal RTL LegendList with `initialScrollIndex` near the end
- * settles on the RTL *mirror* index instead of the requested one.
+ * Status on @legendapp/list 4.0.0-next.10 (Android, Galaxy A16): the mirror is
+ * gone, but the list now opens BLANK. onViewableItemsChanged reports item 595,
+ * nothing paints, and the first swipe jumps to item 604. It is blank with
+ * RTL = false and with RECYCLE = false too, so on v4 it is not RTL-specific.
+ *
+ * Original report (3.0.6 to 3.1.2): a horizontal RTL LegendList with
+ * `initialScrollIndex` near the end settles on the RTL *mirror* index instead
+ * of the requested one.
  *
  * Requested item 595 (initialScrollIndex 594) → the list briefly reports 595,
  * then settles on item 10 = the RTL mirror (TOTAL - 1 - 594 = index 9).
@@ -29,6 +35,9 @@ const TOTAL = 604;
 const MIRROR = TOTAL - 1 - INITIAL; // index 9 → item 10
 const DATA = Array.from({ length: TOTAL }, (_, i) => i + 1); // items 1..604
 const hue = (item: number) => `hsl(${(item * 53) % 360}, 70%, 35%)`;
+
+// Stable identity: v4 warns when keyExtractor changes without a data change.
+const keyOf = (item: number) => String(item);
 
 export default function App() {
   const [journey, setJourney] = useState<number[]>([]);
@@ -58,7 +67,7 @@ export default function App() {
         drawDistance={W}
         getFixedItemSize={() => W}
         estimatedListSize={{ width: W, height: H }}
-        keyExtractor={item => String(item)}
+        keyExtractor={keyOf}
         onViewableItemsChanged={({ viewableItems }) => {
           const item = viewableItems[0]?.item;
           if (item != null) onItem(item);
