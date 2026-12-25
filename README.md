@@ -1,5 +1,13 @@
 # Legend List — horizontal RTL `initialScrollIndex={0}` renders blank
 
+## Status on v4 (`@legendapp/list@4.0.0-next.10`)
+
+Retested on 25 Dec 2026, on a Galaxy A16 (Android 17): **still blank** on a cold mount. `onViewableItemsChanged` reports item 1, but nothing paints. On v4 the same blank also happens near the end and without `rtl`. See [`main`](https://github.com/Mohamed-kassim/legend-list-rtl-repro/tree/main) and [#476](https://github.com/LegendApp/legend-list/issues/476).
+
+<img src="v4-index0-blank.png" width="220">
+
+This branch now installs `4.0.0-next.10`. To see the original 3.x behaviour, run `npm install @legendapp/list@3.1.2` first.
+
 A horizontal **RTL** `LegendList` opened with **`initialScrollIndex={0}`** (the
 first item) renders a **blank** page on cold mount. The first swipe then jumps to
 the mirror/end of the list.

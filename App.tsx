@@ -3,6 +3,10 @@ import { useRef, useState } from 'react';
 import { Dimensions, StyleSheet, Text, View } from 'react-native';
 
 /**
+ * Status on @legendapp/list 4.0.0-next.10 (Android, Galaxy A16): still blank on
+ * a cold mount. See the main branch: on v4 the same blank happens near the end
+ * and with rtl={false}.
+ *
  * Repro: a horizontal RTL LegendList opened with `initialScrollIndex={0}`
  * (the first item) renders BLANK on cold mount.
  *
@@ -36,6 +40,9 @@ const TOTAL = 604;
 const DATA = Array.from({ length: TOTAL }, (_, i) => i + 1); // items 1..604
 const hue = (item: number) => `hsl(${(item * 53) % 360}, 70%, 35%)`;
 
+// Stable identity: v4 warns when keyExtractor changes without a data change.
+const keyOf = (item: number) => String(item);
+
 export default function App() {
   const [journey, setJourney] = useState<number[]>([]);
   const [settled, setSettled] = useState<number | null>(null);
@@ -65,7 +72,7 @@ export default function App() {
         drawDistance={W}
         getFixedItemSize={() => W}
         estimatedListSize={{ width: W, height: H }}
-        keyExtractor={item => String(item)}
+        keyExtractor={keyOf}
         onViewableItemsChanged={({ viewableItems }) => {
           const item = viewableItems[0]?.item;
           if (item != null) onItem(item);
